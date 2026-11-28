@@ -11,267 +11,299 @@ def generar_microtransacciones(
     low: float = 1e-3,
     high: float = 1e-2,
     seed: int = 2026,
+    orden: str = "none",
 ) -> np.ndarray:
-  np.random.seed(seed)
-  return np.random.uniform(low=low, high=high, size=n)
+    """Genera N micro-transacciones y opcionalmente las ordena ('none', 'asc', 'desc')."""
+    np.random.seed(seed)
+    eps = np.random.uniform(low=low, high=high, size=n)
+
+    if orden == "asc":
+        return np.sort(eps)
+    if orden == "desc":
+        return np.sort(eps)[::-1]
+    return eps
 
 
 # ==========================================
 # MÓDULO 2: Función suma_ingenua
 # ==========================================
 def suma_ingenua(S0: float, epsilons: np.ndarray, dtype) -> np.number:
-  total = dtype(S0)
-  for eps in epsilons:
-    total = dtype(total + dtype(eps))
-  return total
+    """Suma secuencial casteando a `dtype` en cada paso (expuesta a absorción si ulp > eps)."""
+    total = dtype(S0)
+    for eps in epsilons:
+        total = dtype(total + dtype(eps))
+    return total
 
 
 # ==========================================
-# MÓDULO 3: Valor de referencia y auditoría (Parte 1)
+# MÓDULO 3: Valor de referencia y auditoría
 # ==========================================
 def valor_referencia_fsum(S0: float, epsilons: np.ndarray) -> float:
-  suma_incrementos = math.fsum(epsilons.tolist())
-  return math.fsum([float(S0), suma_incrementos])
+    """Calcula la referencia de alta precisión con math.fsum (algoritmo de Shewchuk)."""
+    suma_incrementos = math.fsum(epsilons.tolist())
+    return math.fsum([float(S0), suma_incrementos])
 
 
 def auditar_caso(nombre: str, S0: float, epsilons: np.ndarray, dtype) -> dict:
-  s_hat = float(suma_ingenua(S0, epsilons, dtype))
-  s_ref = valor_referencia_fsum(S0, epsilons)
+    """Compara suma_ingenua contra math.fsum y estima dígitos significativos conservados."""
+    s_hat = float(suma_ingenua(S0, epsilons, dtype))
+    s_ref = valor_referencia_fsum(S0, epsilons)
 
-  diferencia_con_signo = s_hat - s_ref
-  error_abs = abs(diferencia_con_signo)
+    diferencia_con_signo = s_hat - s_ref
+    error_abs = abs(diferencia_con_signo)
 
-  if error_abs == 0.0:
-    digitos_conservados = float("inf")
-  else:
-    digitos_conservados = max(0.0, -math.log10(error_abs / abs(s_ref)))
+    if error_abs == 0.0:
+        digitos_conservados = float("inf")
+    else:
+        digitos_conservados = max(0.0, -math.log10(error_abs / abs(s_ref)))
 
-  return {
-      "caso": nombre,
-      "dtype": np.dtype(dtype).name,
-      "S0": S0,
-      "S_hat": s_hat,
-      "S_ref": s_ref,
-      "monto_perdido_con_signo": diferencia_con_signo,
-      "E_abs": error_abs,
-      "digitos_significativos_aprox": digitos_conservados,
-  }
+    return {
+        "caso": nombre,
+        "dtype": np.dtype(dtype).name,
+        "ulp_aprox_S0": float(np.spacing(dtype(S0))),
+        "S0": S0,
+        "S_hat": s_hat,
+        "S_ref": s_ref,
+        "monto_perdido_con_signo": diferencia_con_signo,
+        "E_abs": error_abs,
+        "digitos_significativos_aprox": digitos_conservados,
+    }
 
 
 # ==========================================
-# PARTE 2: Suma de Kahan, comparativa y gráfica doble
+# PARTE 2: Kahan, Neumaier, pares y comparativa
 # ==========================================
 def suma_kahan(S0: float, epsilons: np.ndarray, dtype) -> np.number:
-  suma = dtype(S0)
-  c = dtype(0.0)
-  for eps in epsilons:
-    y = dtype(dtype(eps) - c)
-    t = dtype(suma + y)
-    c = dtype(dtype(t - suma) - y)
-    suma = t
-  return suma
+    """Suma compensada clásica de Kahan en el `dtype` indicado."""
+    suma = dtype(S0)
+    c = dtype(0.0)
+    for eps in epsilons:
+        y = dtype(dtype(eps) - c)
+        t = dtype(suma + y)
+        c = dtype(dtype(t - suma) - y)
+        suma = t
+    return suma
+
+
+def suma_neumaier(S0: float, epsilons: np.ndarray, dtype) -> np.number:
+    """Suma compensada de Neumaier (Kahan-Babuška) robusta ante sumandos mayores que la suma."""
+    suma = dtype(S0)
+    c = dtype(0.0)
+    for eps in epsilons:
+        x = dtype(eps)
+        t = dtype(suma + x)
+        if abs(suma) >= abs(x):
+            c = dtype(c + dtype(dtype(suma - t) + x))
+        else:
+            c = dtype(c + dtype(dtype(x - t) + suma))
+        suma = t
+    return dtype(suma + c)
+
+
+def suma_por_pares(epsilons: np.ndarray, dtype, umbral_bloque: int = 64) -> np.number:
+    """Suma jerárquica divide y vencerás con cota de error O(log2(N) * u)."""
+    arr = epsilons.astype(dtype, copy=False)
+    n = len(arr)
+    if n == 0:
+        return dtype(0.0)
+    if n <= umbral_bloque:
+        acc = dtype(0.0)
+        for v in arr:
+            acc = dtype(acc + v)
+        return acc
+    mid = n // 2
+    izq = suma_por_pares(arr[:mid], dtype, umbral_bloque)
+    der = suma_por_pares(arr[mid:], dtype, umbral_bloque)
+    return dtype(izq + der)
 
 
 def comparar_metodos_suma(S0: float, epsilons: np.ndarray, dtype) -> dict:
-  s_ref = valor_referencia_fsum(S0, epsilons)
+    """Compara suma_ingenua, suma_kahan, suma_neumaier y np.sum() frente a math.fsum."""
+    s_ref = valor_referencia_fsum(S0, epsilons)
 
-  s_ingenua = float(suma_ingenua(S0, epsilons, dtype))
-  s_kahan = float(suma_kahan(S0, epsilons, dtype))
-  s_np_sum = float(
-      np.sum(epsilons.astype(dtype), dtype=dtype, initial=dtype(S0))
-  )
+    s_ingenua = float(suma_ingenua(S0, epsilons, dtype))
+    s_kahan = float(suma_kahan(S0, epsilons, dtype))
+    s_neumaier = float(suma_neumaier(S0, epsilons, dtype))
+    s_np_sum = float(np.sum(epsilons.astype(dtype), dtype=dtype, initial=dtype(S0)))
 
-  return {
-      "S0": S0,
-      "dtype": np.dtype(dtype).name,
-      "S_ref": s_ref,
-      "S_ingenua": s_ingenua,
-      "E_abs_ingenua": abs(s_ingenua - s_ref),
-      "S_kahan": s_kahan,
-      "E_abs_kahan": abs(s_kahan - s_ref),
-      "S_np_sum": s_np_sum,
-      "E_abs_np_sum": abs(s_np_sum - s_ref),
-  }
+    return {
+        "S0": S0,
+        "dtype": np.dtype(dtype).name,
+        "S_ref": s_ref,
+        "S_ingenua": s_ingenua,
+        "E_abs_ingenua": abs(s_ingenua - s_ref),
+        "S_kahan": s_kahan,
+        "E_abs_kahan": abs(s_kahan - s_ref),
+        "S_neumaier": s_neumaier,
+        "E_abs_neumaier": abs(s_neumaier - s_ref),
+        "S_np_sum": s_np_sum,
+        "E_abs_np_sum": abs(s_np_sum - s_ref),
+    }
 
 
 def evolucion_error_por_n(
     S0: float,
     epsilons: np.ndarray,
     dtype,
-    ns: list[int] | np.ndarray | None = None,
+    ns: list[int] | None = None,
 ) -> dict[str, list[float]]:
-  if ns is None:
-    ns = np.geomspace(10**3, 10**7, 13, dtype=int).tolist()
+    """Calcula los errores absolutos reales para distintos tamaños N."""
+    if ns is None:
+        ns = [10**3, 10**4, 10**5, 10**6, 10**7]
 
-  err_ingenua, err_kahan, err_np = [], [], []
-  for n in ns:
-    n_int = int(n)
-    sub_eps = epsilons[:n_int]
-    res = comparar_metodos_suma(S0, sub_eps, dtype)
-    err_ingenua.append(res["E_abs_ingenua"])
-    err_kahan.append(res["E_abs_kahan"])
-    err_np.append(res["E_abs_np_sum"])
+    err_ingenua, err_kahan, err_neumaier, err_np = [], [], [], []
+    for n in ns:
+        sub_eps = epsilons[:n]
+        res = comparar_metodos_suma(S0, sub_eps, dtype)
+        err_ingenua.append(res["E_abs_ingenua"])
+        err_kahan.append(res["E_abs_kahan"])
+        err_neumaier.append(res["E_abs_neumaier"])
+        err_np.append(res["E_abs_np_sum"])
 
-  return {
-      "ns": [int(n) for n in ns],
-      "ingenua": err_ingenua,
-      "kahan": err_kahan,
-      "np_sum": err_np,
-  }
+    return {
+        "ns": ns,
+        "ingenua": err_ingenua,
+        "kahan": err_kahan,
+        "neumaier": err_neumaier,
+        "np_sum": err_np,
+    }
 
 
-def graficar_comparativa_doble_loglog(
+def graficar_ambos_escenarios_loglog(
     datos_f64: dict[str, list[float]],
     datos_f32: dict[str, list[float]],
-    titulo_f64: str = "float64, S0 = 1e+12",
-    titulo_f32: str = "float32, S0 = 1e+06",
-    piso_cero: float = 1e-20,
-    archivo_salida: str | None = "comparativa_float64_float32_loglog.png",
+    archivo_salida: str | None = "error_loglog_ambos.png",
+    piso_cero: float = 1e-30,
 ) -> None:
-  """Genera una sola figura con dos paneles log-log: float64 (1e12) y float32 (1e6)."""
-  col_ingenua = "#c94a72"  # Rosa frambuesa moderado
-  col_npsum = "#7a4988"  # Morado medio
-  col_kahan = "#4a235a"  # Morado oscuro / ciruela
+    """Grafica en escala log-log ambos escenarios (float64 y float32) lado a lado."""
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 
-  paneles = [
-      (titulo_f64, datos_f64),
-      (titulo_f32, datos_f32),
-  ]
-
-  fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-
-  for ax, (titulo, datos) in zip(axes, paneles):
-    ns = datos["ns"]
+    paneles = [
+        (axes[0], datos_f64, "Escenario (i): S0 = 1e12 (float64)"),
+        (axes[1], datos_f32, "Escenario (ii): S0 = 1e6 (float32)"),
+    ]
     series = [
-        ("Ingenua", datos["ingenua"], "-", "o", col_ingenua),
-        ("np.sum", datos["np_sum"], "--", "s", col_npsum),
-        ("Kahan", datos["kahan"], ":", "^", col_kahan),
+        ("ingenua", "o", "suma_ingenua"),
+        ("kahan", "s", "suma_kahan"),
+        ("neumaier", "d", "suma_neumaier"),
+        ("np_sum", "^", "np.sum()"),
     ]
 
-    for nombre, valores, estilo, marcador, color in series:
-      arr = np.asarray(valores, dtype=float)
-      tuvo_cero = bool(np.any(arr <= 0.0))
-      y_plot = np.where(arr > 0.0, arr, piso_cero)
-      etiqueta = f"{nombre} (0 dibujado en el piso)" if tuvo_cero else nombre
+    for ax, datos, subtitulo in paneles:
+        ns = datos["ns"]
+        for clave, marcador, etiqueta in series:
+            vals = [max(v, piso_cero) if v == 0.0 else v for v in datos[clave]]
+            ax.loglog(ns, vals, marker=marcador, label=etiqueta)
 
-      ax.plot(
-          ns,
-          y_plot,
-          linestyle=estilo,
-          marker=marcador,
-          color=color,
-          linewidth=1.8,
-          markersize=6,
-          label=etiqueta,
-      )
+        ax.set_title(subtitulo)
+        ax.set_xlabel("Número de transacciones (N)")
+        ax.set_ylabel(f"Error absoluto E_abs (0.0 en piso {piso_cero:.0e})")
+        ax.grid(True, which="both", linestyle="--", alpha=0.5)
+        ax.legend()
 
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.set_title(titulo)
-    ax.set_xlabel("N (número de transacciones)")
-    ax.set_ylabel("Error absoluto")
-    ax.grid(True, which="both", linestyle="-", linewidth=0.5, alpha=0.35)
-    ax.legend(loc="best", frameon=True)
+    plt.suptitle("Evolución del Error Absoluto vs. N (escala log-log)")
+    plt.tight_layout()
 
-  plt.tight_layout()
-  if archivo_salida:
-    plt.savefig(archivo_salida, dpi=300, bbox_inches="tight")
-  plt.show()
-  plt.close()
+    if archivo_salida:
+        plt.savefig(archivo_salida, dpi=150)
+    plt.show()
+    plt.close()
 
 
 # ==========================================
 # PARTE 3: Cancelación en balances diferenciales
 # ==========================================
 def delta_v_referencia(epsilons: np.ndarray) -> float:
-  return math.fsum(epsilons.tolist())
+    """Variación neta de referencia calculada con math.fsum."""
+    return math.fsum(epsilons.tolist())
 
 
 def via_a_inestable(V0: float, epsilons: np.ndarray, dtype) -> float:
-  v_final = suma_ingenua(V0, epsilons, dtype)
-  return float(dtype(v_final - dtype(V0)))
+    """Vía A (inestable): suma secuencialmente sobre V0 y luego resta V0."""
+    v_final = suma_ingenua(V0, epsilons, dtype)
+    return float(dtype(v_final - dtype(V0)))
 
 
 def via_b_estable(V0: float, epsilons: np.ndarray, dtype) -> float:
-  delta_acumulado = float(suma_kahan(0.0, epsilons, dtype))
-  v_final = float(dtype(dtype(V0) + dtype(delta_acumulado)))
-  return float(dtype(v_final - dtype(V0)))
+    """Vía B (estable): acumula incrementos desde 0.0 con Neumaier sin sumar/restar V0."""
+    delta_acumulado = suma_neumaier(0.0, epsilons, dtype)
+    return float(delta_acumulado)
 
 
 def evaluar_variacion_neta(V0: float, epsilons: np.ndarray, dtype) -> dict:
-  dv_ref = delta_v_referencia(epsilons)
-  dv_a = via_a_inestable(V0, epsilons, dtype)
-  dv_b = via_b_estable(V0, epsilons, dtype)
+    """Evalúa el error relativo de dV para Vía A y Vía B."""
+    dv_ref = delta_v_referencia(epsilons)
+    dv_a = via_a_inestable(V0, epsilons, dtype)
+    dv_b = via_b_estable(V0, epsilons, dtype)
 
-  e_rel_a = abs(dv_a - dv_ref) / abs(dv_ref)
-  e_rel_b = abs(dv_b - dv_ref) / abs(dv_ref)
+    e_rel_a = abs(dv_a - dv_ref) / abs(dv_ref)
+    e_rel_b = abs(dv_b - dv_ref) / abs(dv_ref)
 
-  return {
-      "V0": V0,
-      "dtype": np.dtype(dtype).name,
-      "dV_ref": dv_ref,
-      "dV_via_A": dv_a,
-      "E_rel_via_A": e_rel_a,
-      "dV_via_B": dv_b,
-      "E_rel_via_B": e_rel_b,
-  }
+    return {
+        "V0": V0,
+        "dtype": np.dtype(dtype).name,
+        "dV_ref": dv_ref,
+        "dV_via_A": dv_a,
+        "E_rel_via_A": e_rel_a,
+        "dV_via_B": dv_b,
+        "E_rel_via_B": e_rel_b,
+    }
 
 
 # ==========================================
-# EJECUCIÓN PRINCIPAL
+# PRUEBA EN CONSOLA
 # ==========================================
 if __name__ == "__main__":
-  epsilons = generar_microtransacciones(
-      n=10_000_000, low=1e-3, high=1e-2, seed=2026
-  )
-  ns_muestreo = np.geomspace(10**3, 10**7, 13, dtype=int).tolist()
-
-  print("=== PARTE 1: Auditoría de pérdida de precisión ===")
-  casos_p1 = [
-      ("Caso (i): S0 = 1e12 (float64)", 1e12, np.float64),
-      ("Caso (ii): S0 = 1e6 (float32)", 1e6, np.float32),
-  ]
-  for nombre, s0, dt in casos_p1:
-    res_p1 = auditar_caso(nombre, s0, epsilons, dt)
-    print(f"\n  [{nombre}]")
-    for k, v in res_p1.items():
-      if k != "caso":
-        print(f"    {k}: {v}")
-
-  print("\n=== PARTE 2: Comparación de métodos (N = 10^7) ===")
-  comp_f64 = comparar_metodos_suma(1e12, epsilons, np.float64)
-  comp_f32 = comparar_metodos_suma(1e6, epsilons, np.float32)
-
-  for etiqueta, comp in [
-      ("float64, S0 = 1e12", comp_f64),
-      ("float32, S0 = 1e6", comp_f32),
-  ]:
-    print(f"\n  [{etiqueta}]")
-    for k, v in comp.items():
-      print(f"    {k}: {v}")
-
-  evol_f64 = evolucion_error_por_n(1e12, epsilons, np.float64, ns=ns_muestreo)
-  evol_f32 = evolucion_error_por_n(1e6, epsilons, np.float32, ns=ns_muestreo)
-
-  print("\n  Tabla de evolución del error absoluto por N:")
-  for i, n_val in enumerate(ns_muestreo):
-    print(
-        f"    N={n_val:<8} | f64(Ing={evol_f64['ingenua'][i]:.2e}, "
-        f"np={evol_f64['np_sum'][i]:.2e}, Kah={evol_f64['kahan'][i]:.2e}) | "
-        f"f32(Ing={evol_f32['ingenua'][i]:.2e}, "
-        f"np={evol_f32['np_sum'][i]:.2e}, Kah={evol_f32['kahan'][i]:.2e})"
+    epsilons = generar_microtransacciones(
+        n=10_000_000, low=1e-3, high=1e-2, seed=2026, orden="none"
     )
 
-  graficar_comparativa_doble_loglog(
-      datos_f64=evol_f64,
-      datos_f32=evol_f32,
-      titulo_f64="float64, S0 = 1e+12",
-      titulo_f32="float32, S0 = 1e+06",
-      piso_cero=1e-20,
-      archivo_salida="comparativa_float64_float32_loglog.png",
-  )
+    print("=== PARTE 1: Auditoría de pérdida de precisión ===")
+    casos_p1 = [
+        ("Caso (i): S0 = 1e12 (float64)", 1e12, np.float64),
+        ("Caso (ii): S0 = 1e6 (float32)", 1e6, np.float32),
+    ]
+    for nombre, s0, dt in casos_p1:
+        res_p1 = auditar_caso(nombre, s0, epsilons, dt)
+        for k, v in res_p1.items():
+            print(f"  {k}: {v}")
 
-  print("\n=== PARTE 3: Cancelación en balances (V0 = 1e12, float64) ===")
-  res_p3 = evaluar_variacion_neta(1e12, epsilons, np.float64)
-  for k, v in res_p3.items():
-    print(f"  {k}: {v}")
+    print("\n=== PARTE 2: Comparación de métodos (S0 = 1e12, float64) ===")
+    comp_p2 = comparar_metodos_suma(1e12, epsilons, np.float64)
+    for k, v in comp_p2.items():
+        print(f"  {k}: {v}")
+
+    evol_f64 = evolucion_error_por_n(1e12, epsilons, np.float64)
+    evol_f32 = evolucion_error_por_n(1e6, epsilons, np.float32)
+
+    print("\nEvolución del error por N (S0 = 1e12, float64):")
+    for i, n_val in enumerate(evol_f64["ns"]):
+        print(
+            f"  N={n_val:<8} | ingenua={evol_f64['ingenua'][i]:.4e} "
+            f"| kahan={evol_f64['kahan'][i]:.4e} | neumaier={evol_f64['neumaier'][i]:.4e} "
+            f"| np.sum={evol_f64['np_sum'][i]:.4e}"
+        )
+
+    graficar_ambos_escenarios_loglog(evol_f64, evol_f32)
+
+    print("\n=== PARTE 3: Cancelación en balances ===")
+    for desc, v0_val, dt in [
+        ("V0 = 1e12 (float64)", 1e12, np.float64),
+        ("V0 = 1e6 (float32)", 1e6, np.float32),
+    ]:
+        print(f"-- {desc} --")
+        res_p3 = evaluar_variacion_neta(v0_val, epsilons, dt)
+        for k, v in res_p3.items():
+            print(f"  {k}: {v}")
+
+    print("\n=== SENSIBILIDAD AL ORDEN EN FLOAT32 (V0 = 1e6) ===")
+    for modo in ("none", "asc", "desc"):
+        eps_ord = generar_microtransacciones(
+            n=10_000_000, low=1e-3, high=1e-2, seed=2026, orden=modo
+        )
+        res_ord = evaluar_variacion_neta(1e6, eps_ord, np.float32)
+        print(
+            f"  orden={modo:<4} | via_A={res_ord['dV_via_A']} "
+            f"(E_rel={res_ord['E_rel_via_A']:.4e}) | via_B={res_ord['dV_via_B']} "
+            f"(E_rel={res_ord['E_rel_via_B']:.4e})"
+        )
