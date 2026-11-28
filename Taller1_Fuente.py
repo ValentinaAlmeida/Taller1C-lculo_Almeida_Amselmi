@@ -425,9 +425,9 @@ def barrido_V0(epsilons, valores_V0=(1e12, 1e13, 1e14), dtype=np.float64):
 # Cada método: color, marcador y estilo de línea distintos
 # (se distinguen también si se imprime en blanco y negro)
 ESTILOS = {
-    "Ingenua": dict(color="tab:red",   marker="o", linestyle="-"),
-    "np.sum":  dict(color="tab:blue",  marker="s", linestyle="--"),
-    "Kahan":   dict(color="tab:green", marker="^", linestyle=":"),
+    "Ingenua": dict(color="#9B5DE5",   marker="o", linestyle="-"),
+    "np.sum":  dict(color="#FF70A6",  marker="s", linestyle="--"),
+    "Kahan":   dict(color="#6EC6FF", marker="^", linestyle=":"),
 }
 PISO = 1e-20   # un error exactamente 0 no se puede dibujar en escala log
 
@@ -528,11 +528,6 @@ def parte2(eps, archivo, mostrar):
         imprimir_tabla(filas, ["Método", "Error abs.", "Error rel.", "Dígitos", "Tiempo"], 20)
         barridos[etiqueta(dt, S0)] = barrido_errores(S0, eps, dt)
 
-    print("\nNota: en Kahan, c = (t - suma) - y es una resta de números casi iguales,")
-    print("pero es cancelación BENIGNA: t y suma son floats exactos, la resta es exacta")
-    print("(lema de Sterbenz) y lo que queda es justo el error de redondeo del paso.")
-    print("Error 0 = coincide con la referencia redondeada a float64, no precisión infinita.")
-
     graficar_barridos(barridos, archivo=archivo, mostrar=mostrar)
     print(f"Gráfica guardada en: {archivo}")
 
@@ -558,12 +553,6 @@ def parte3(eps):
     print("\nEfecto del saldo base V0 (error relativo de ΔV):")
     _, filas = barrido_V0(eps)
     imprimir_tabla(filas, ["V0", "Vía A", "Kahan + resta", "Vía B"], 16)
-
-    print("\nNota: la resta Vfinal - V0 es exacta (Sterbenz); el daño ya estaba hecho")
-    print("en Vfinal. Eso es cancelación CATASTRÓFICA: los dígitos principales coinciden")
-    print("y se anulan, y el error absoluto heredado queda enorme frente a ΔV (pequeño).")
-    print("Amplificación ≈ |Vfinal| / |ΔV|. Incluso Kahan + resta tiene un piso (ulp de")
-    print("Vfinal); la Vía B evita el problema al no formar el número grande.")
 
 
 def main():
