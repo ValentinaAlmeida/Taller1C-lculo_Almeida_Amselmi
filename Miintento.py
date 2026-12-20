@@ -25,7 +25,7 @@ def MetodoIterativo(alpha_red, gamma_b, eps_tol):
     residuo = np.linalg.norm(alpha_red @ beta_flujo - gamma_b.toarray().ravel())
     print(f"Tiempo de CPU: {tiempo_cpu:.6f} segundos")
     print(f"Residuo ||kAx - bk2||: {residuo:.6f}")
-    print("beta_flujo:", beta_flujo)
+    #print("beta_flujo:", beta_flujo)
     return beta_flujo, tiempo_cpu, residuo
 
 # resuelva con factorización dispersa (scipy.sparse.linalg.spsolve). Registre tiempo de CPU y residuo kAx − bk2.
@@ -40,7 +40,7 @@ def MetodoDirecto(alpha_red, gamma_b):
     residuo = np.linalg.norm(alpha_red @ beta_flujo - gamma_b.toarray().ravel())
     print(f"Tiempo de CPU: {tiempo_cpu:.6f} segundos")
     print(f"Residuo ||kAx - bk2||: {residuo:.6f}")
-    print("beta_flujo:", beta_flujo)
+    #print("beta_flujo:", beta_flujo)
     return beta_flujo, tiempo_cpu, residuo
 
 def ConsumoMBMatriz(alpha_red):
@@ -67,7 +67,7 @@ def ConsumoMBMatriz(alpha_red):
     #plt.show()
     plt.close()
 
-def CrearMatrizSparce(k, eps_tol):
+def CrearMatrizSparce(k, eps_tol, completo=True):
     # Construya A y b usando scipy.sparse (formato csr_matrix). Las fuentes y sumideros se
     # ubican en nodos de la frontera opuesta.
 
@@ -100,16 +100,21 @@ def CrearMatrizSparce(k, eps_tol):
     gamma_b = gamma_b.tocsr() # pasa a formato csr
 
    
-    ConsumoMBMatriz(alpha_red)
-    beta_flujo, tiempo_dir, residuo_dir = MetodoDirecto(alpha_red, gamma_b)
-    MapaCalor(beta_flujo,k,True, True)
+    print(f"\n=== k={k}, eps={eps_tol}, balanceado ===")
+    if completo:
+        ConsumoMBMatriz(alpha_red)
+        beta_flujo, tiempo_dir, residuo_dir = MetodoDirecto(alpha_red, gamma_b)
+        MapaCalor(beta_flujo,k,True, True)
+    else:
+        tiempo_dir, residuo_dir = None, None
     beta_flujo, tiempo_iter, residuo_iter = MetodoIterativo(alpha_red, gamma_b,eps_tol)
-    MapaCalor(beta_flujo,k,False, True)
+    if completo:
+        MapaCalor(beta_flujo,k,False, True)
     
     return alpha_red, gamma_b, tiempo_dir, residuo_dir, tiempo_iter, residuo_iter
 
 #configure b tal que P bi 6= 0 (incompatible físicamente) y analice el comportamiento del solucionador.
-def CrearMatrizIncompatible(k, eps_tol):
+def CrearMatrizIncompatible(k, eps_tol, completo=True):
     alpha_red = lil_matrix((k * k, 2 * k * (k - 1)))
     calle_index = 0
 
@@ -137,11 +142,16 @@ def CrearMatrizIncompatible(k, eps_tol):
     print(f"Suma neta de gamma_b: {suma_neta} (sistema incompatible si != 0)")
 
     
-    ConsumoMBMatriz(alpha_red)
-    beta_flujo, tiempo_dir, residuo_dir = MetodoDirecto(alpha_red, gamma_b)
-    MapaCalor(beta_flujo,k,True, False)
+    print(f"\n=== k={k}, eps={eps_tol}, incompatible ===")
+    if completo:
+        ConsumoMBMatriz(alpha_red)
+        beta_flujo, tiempo_dir, residuo_dir = MetodoDirecto(alpha_red, gamma_b)
+        MapaCalor(beta_flujo,k,True, False)
+    else:
+        tiempo_dir, residuo_dir = None, None
     beta_flujo, tiempo_iter, residuo_iter = MetodoIterativo(alpha_red, gamma_b,eps_tol)
-    MapaCalor(beta_flujo,k,False, False)
+    if completo:
+        MapaCalor(beta_flujo,k,False, False)
     
     return alpha_red, gamma_b, tiempo_dir, residuo_dir, tiempo_iter, residuo_iter
 
@@ -214,13 +224,13 @@ def MapaCalor(beta_flujo, k, tipo, matrizT):
     #Dependiendo del gráfico que este haciendo, por cada corrida sobreescribo el archivo y le pongo nombre, para tenerlo guardado para el informe
     #Sobreescribo para no gastar más memoria en tener todas las copias del gráfico al probar
     if tipo==True and matrizT==False:
-        plt.savefig("mapaCalorDirectoIncompatible.png", dpi=300, bbox_inches="tight")
+        plt.savefig(f"mapaCalorDirectoIncompatible_k{k}.png", dpi=300, bbox_inches="tight")
     elif tipo==False and matrizT==False:
-        plt.savefig("mapaCalorIterativoIncompatible.png", dpi=300, bbox_inches="tight")
+        plt.savefig(f"mapaCalorIterativoIncompatible_k{k}.png", dpi=300, bbox_inches="tight")
     elif tipo==True and matrizT==True:
-        plt.savefig("mapaCalorDirectoBalanceado.png", dpi=300, bbox_inches="tight")
+        plt.savefig(f"mapaCalorDirectoBalanceado_k{k}.png", dpi=300, bbox_inches="tight")
     elif tipo==False and matrizT==True:
-        plt.savefig("mapaCalorIterativoBalanceado.png", dpi=300, bbox_inches="tight")
+        plt.savefig(f"mapaCalorIterativoBalanceado_k{k}.png", dpi=300, bbox_inches="tight")
 
     #plt.show()
     plt.close(fig)
@@ -231,14 +241,6 @@ def MapaCalor(beta_flujo, k, tipo, matrizT):
     for idx in orden[:10]:
         calle, i, j, orient = informacion[idx]
         print(f"calle {calle} ({i},{j},{orient}): |x|={valores[idx]:.4f}")
-    
-    print("Perfil por fila, promedio |x|:")
-    for i in range(k):
-        vals_v = [valores[n] for n, info in enumerate(informacion) if info[1] == i and info[3] == "V"]
-        vals_h = [valores[n] for n, info in enumerate(informacion) if info[1] == i and info[3] == "H"]
-        prom_v = np.mean(vals_v) if vals_v else 0.0
-        prom_h = np.mean(vals_h) if vals_h else 0.0
-        print(f"fila {i}: vertical={prom_v:.4f}, horizontal={prom_h:.4f}")
 
     return valores, informacion
 
@@ -300,6 +302,30 @@ def SinNegativos(gamma_b, alpha_red):
 
     return residuo_sinNegativos
 
+def CasoBorde1():
+    #Primer caso borde, aumento el k a 100 para ver como crece el k(A)
+    print(f"Caso borde nro 1: Cuando K=100")
+    alpha_red, gamma_b, _, _, _, residuo= CrearMatrizSparce(100, 1e-6, completo=False)
+    #Calculo el residuo condicionado
+    Condicionamiento(alpha_red)
+    print(f"El residuo de k=100 es: {residuo:.6e}")
+
+def CasoBorde2(alpha_red, gamma_b):
+    #Ahora voy con el caso borde donde el nodo está aislado
+    print(f"Caso borde nro 2: Cuando el nodo es aislado")
+    #Esta funcion me ayuda a modificar la fila
+    alpha_red_aislada= alpha_red.tolil()
+    #Le quito las calles al nodo 0
+    alpha_red_aislada[0, :]=0
+
+    alpha_red_aislada= alpha_red_aislada.tocsr()
+    #Busco las filas que quedan en cero
+    ceros=np.where(np.diff(alpha_red_aislada.indptr)==0)[0]
+
+    print(f"Nodos aislados: {ceros}")
+
+    beta_flujo, _, residuo= MetodoDirecto(alpha_red_aislada, gamma_b)
+    print(f"Residuo en el nodo aislado: {residuo:.6f}")
 
 def main():
     k_prueba = [20,30,40,50] #porque si le saco la raiz a los k*k me da esto
@@ -324,17 +350,20 @@ def main():
         
 
         
-        alpha_red, gamma_b, _, _, t_iter, r_iter = CrearMatrizSparce(k, eps_tol[1])
+        alpha_red, gamma_b, _, _, t_iter, r_iter = CrearMatrizSparce(k, eps_tol[1], completo=False)
         tiempos_iterativo10.append(t_iter)
         residuos_iterativo10.append(r_iter)
 
         CrearMatrizIncompatible(k,eps_tol[0])
         
-        CrearMatrizIncompatible(k,eps_tol[1])
+        CrearMatrizIncompatible(k,eps_tol[1], completo=False)
 
     Condicionamiento(alpha_red)
     ProbarRuido(gamma_b, alpha_red)
     SinNegativos(gamma_b, alpha_red)
+
+    CasoBorde1()
+    CasoBorde2(alpha_red, gamma_b)
 
     plt.figure()
     plt.loglog(N, tiempos_directo, marker="o", label="Grafica Metodo Directo")
